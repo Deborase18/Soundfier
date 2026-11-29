@@ -76,7 +76,91 @@ async function listarSolicitacoes(req, res) {
     }
 }
 
+// status de solicitação
+async function atualizarStatusSolicitacao(req, res) {
+    try {
+        const { id } = req.params;
+        const { status } = req.body;
+
+        const statusPermitidos = [
+            'Pendente',
+            'Em andamento',
+            'Concluído',
+            'Cancelado'
+        ];
+
+        if (!statusPermitidos.includes(status)) {
+            return res.status(400).json({
+                mensagem: 'Status inválido.'
+            });
+        }
+
+        const resultado = await pool.query(
+            `UPDATE solicitacao
+            SET status = $1
+            WHERE id_solicitacao = $2
+            RETURNING *`,
+            [status, id]
+        );
+
+        if (resultado.rows.length === 0) {
+            return res.status(400).json({
+                mensagem: 'Solicitação não encontratada.'
+            });
+        }
+
+        res.json({
+            mensagem: 'Status atualizado com sucesso!.',
+            solicitacao: resultado.rows[0]
+        });
+
+    } catch (erro) {
+        console.error(erro);
+        res.status(500).json({
+            mensagem: 'Error ao atualizar.'
+        });
+    }
+}
+
+//cancelar solicitação
+async function cancelarSolicitacao(req, res) {
+    try {
+        const { id } = req.params;
+
+        const resultado = await pool.query(
+            `UPDATE solicitacao
+            SET status = 'Cancelado'
+            WHERE id_solicitacao = $1
+            AND id_cidadao = $2
+            AND status IN ('Pendente', 'Em andamento')
+            RETURNING *`,
+            [id, req.citizenId]
+        );
+
+        if (resultado.rows.length === 0) {
+            return res.status(400).json({
+                mensagem: 'Solicitação não encontrada ou não pode mais ser cancelada.'
+            });
+        }
+
+        res.json({
+            mensagem: 'Solicitação cancelada com sucesso!',
+            solicitacao: resultado.rows[0]
+        });
+
+    } catch (erro) {
+        console.error(erro);
+
+        res.status(500).json({
+            mensagem: 'Erro ao cancelar solicitação.'
+        });
+    }
+    
+}
+
 module.exports = {
     cadastrarSolicitacao,
-    listarSolicitacoes
+    listarSolicitacoes,
+    atualizarStatusSolicitacao,
+    cancelarSolicitacao
 };

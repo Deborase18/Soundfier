@@ -17,7 +17,9 @@ const {
 
 const {
     cadastrarSolicitacao,
-    listarSolicitacoes
+    listarSolicitacoes,
+    atualizarStatusSolicitacao,
+    cancelarSolicitacao
 } = require('../controllers/solicitacaoController');
 
 const {
@@ -74,6 +76,7 @@ router.get('/solicitacoes', requireAuth, async (req,res) => {
   try { const result = await pool.query('SELECT id_solicitacao, id_servico, descricao, status, numero_protocolo, data_solicitacao FROM solicitacao WHERE id_cidadao = $1 ORDER BY id_solicitacao DESC', [req.citizenId]); res.json(result.rows); }
   catch(err) { console.error(err); res.status(500).json({mensagem:'Erro ao consultar pedidos.'}); }
 });
+router.patch('/solicitacoes/:id/cancelar', requireAuth, cancelarSolicitacao);
 
 // Rotas dos agendamentos
 router.post('/agendamentos', requireAuth, cadastrarAgendamento);
@@ -86,6 +89,7 @@ router.get('/agendamentos', requireAuth, async (req, res) => {
                 a.data_agendamento,
                 a.horario,
                 a.status AS status_agendamento,
+                s.status AS status_solicitacao,
                 a.tipo_consulta,
                 u.nome AS unidade,
                 s.numero_protocolo

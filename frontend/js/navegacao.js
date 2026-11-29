@@ -139,6 +139,14 @@ function verificarAgendamento() {
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '');
 
+    const descricaoLabel = document.querySelector('label[for="description"]');
+
+    if (descricaoLabel) {
+        descricaoLabel.textContent = nome === 'problemas publicos'
+        ? 'Descreva o problema'
+        : 'Descreva sua solicitação';
+    }
+
     const precisaAgendar =
         nome.includes('consulta') ||
         nome.includes('agendamento');
@@ -511,6 +519,48 @@ async function loadHistory() {
                 element('p', request.descricao || 'Sem descrição')
             );
 
+// Cancelar solicitação somente de Iluminação pública
+            const statusAtual = String(request.status || 'Pendente')
+                .trim()
+                .toLowerCase();
+
+                if (
+                    name.toLowerCase() === 'problemas públicos' &&
+                    ['pendente', 'em andamento'].includes(statusAtual)
+                ) {
+                    const cancelarSolicitacaoBtn = element(
+                        'button',
+                        'Cancelar solicitação',
+                        'small-btn'
+                    );
+
+                    cancelarSolicitacaoBtn.type = 'button';
+
+                    cancelarSolicitacaoBtn.addEventListener('click', async () => {
+                        if (!confirm('Deseja realmente cancelar esta solicitação?')) {
+                            return;
+                        }
+
+                        cancelarSolicitacaoBtn.disabled = true;
+
+                        try {
+                            const resultado = await api(
+                                `solicitacoes/${request.id_solicitacao}/cancelar`,
+                                { method: 'PATCH' }
+                            );
+
+                            alertMsg(resultado.mensagem);
+                            await loadHistory();
+
+                        } catch (err) {
+                            alertMsg('Erro ao cancelar: ' + err.message);
+                            cancelarSolicitacaoBtn.disabled = false;
+                        }
+                    });
+
+                    item.append(cancelarSolicitacaoBtn);
+            }
+
             const relacionados = agendamentos.filter(
                 a => Number(a.id_solicitacao) === Number(request.id_solicitacao)
             );
@@ -762,6 +812,406 @@ async function preencherAgendamentoPorVoz() {
     }
 }
 
+
+async function preencherProblemaPublicoPorVoz() {
+    try {
+        await falarMensagem(
+            'Qual problema público você deseja relatar? Conte o que aconteceu e onde está acontecendo.'
+        );
+
+        let descricao = '';
+
+        while (!descricao.trim()) {
+            descricao = (await ouvirResposta()).trim();
+
+            if (!descricao) {
+                await falarMensagem('Não consegui entender. Conte novamente qual é o problema.');
+            }
+        }
+
+        $('#description').value = descricao;
+
+        let confirmado = false;
+
+        while (!confirmado) {
+            await falarMensagem(
+                `Você relatou: ${descricao}. ` +
+                'Deseja confirmar e registrar essa solicitação? Diga sim ou não.'
+            );
+
+            const resposta = (await ouvirResposta())
+                .toLowerCase()
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .trim();
+
+            if (/\b(sim|confirmo|pode registrar)\b/.test(resposta)) {
+                confirmado = true;
+                await falarMensagem('Certo! Registrando sua solicitação.');
+                $('#request-form').requestSubmit();
+            } else if (/\b(nao|negativo)\b/.test(resposta)) {
+                await falarMensagem('Tudo bem. Vamos registrar novamente. Qual é o problema?');
+                descricao = (await ouvirResposta()).trim();
+                $('#description').value = descricao;
+            } else {
+                await falarMensagem('Não entendi. Responda sim para confirmar ou não para tentar novamente.');
+            }
+        }
+
+    } catch (erro) {
+        alertMsg('Não foi possível registrar por voz: ' + erro.message);
+    }
+}
+
+
+async function preencherImovelPorVoz() {
+    try {
+        const campos = [
+            {
+                nome: 'rua',
+                pergunta: 'Qual é o nome da rua do imóvel?',
+                seletor: '#imovel-logradouro'
+            },
+            {
+                nome: 'número da casa',
+                pergunta: 'Qual é o número da casa?',
+                seletor: '#imovel-numero'
+            },
+            {
+                nome: 'bairro',
+                pergunta: 'Qual é o bairro?',
+                seletor: '#imovel-bairro'
+            },
+            {
+                nome: 'cidade',
+                pergunta: 'Em qual cidade fica o imóvel?',
+                seletor: '#imovel-cidade'
+            },
+            {
+                nome: 'CEP',
+                pergunta: 'Qual é o CEP do imóvel?',
+                seletor: '#imovel-cep'
+            }
+        ];
+
+        const normalizar = texto => texto
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .trim();
+
+        async function preencherCampo(campo) {
+            let resposta = '';
+
+            while (!resposta) {
+                await falarMensagem(campo.pergunta);
+                resposta = (await ouvirResposta()).trim();
+
+                if (!resposta) {
+                    await falarMensagem('Não consegui entender. Vamos tentar novamente.');
+                }
+            }
+
+            $(campo.seletor).value = resposta;
+        }
+
+        // Coletar os cinco dados
+        for (const campo of campos) {
+            await preencherCampo(campo);
+        }
+
+        // Conferir e corrigir os dados
+        let dadosCorretos = false;
+
+        while (!dadosCorretos) {
+            const resumo = campos.map(campo =>
+                `${campo.nome}: ${$(campo.seletor).value}`
+            ).join('. ');
+
+            await falarMensagem(
+                `Vamos conferir os dados do imóvel. ${resumo}. ` +
+                'Existe algum erro? Responda sim ou não.'
+            );
+
+            const resposta = normalizar(await ouvirResposta());
+
+            if (/\b(sim|existe|tem erro)\b/.test(resposta)) {
+                await falarMensagem(
+                    'Qual informação está incorreta? Diga rua, número, bairro, cidade ou CEP.'
+                );
+
+                let campoEscolhido = null;
+
+                while (!campoEscolhido) {
+                    const erro = normalizar(await ouvirResposta());
+
+                    campoEscolhido = campos.find(campo =>
+                        normalizar(campo.nome) === erro ||
+                        erro.includes(normalizar(campo.nome))
+                    );
+
+                    if (!campoEscolhido) {
+                        await falarMensagem(
+                            'Não entendi. Diga rua, número, bairro, cidade ou CEP.'
+                        );
+                    }
+                }
+
+                await preencherCampo(campoEscolhido);
+
+            } else if (/\b(nao|nenhum|nenhum erro|tudo certo)\b/.test(resposta)) {
+                dadosCorretos = true;
+
+            } else {
+                await falarMensagem('Responda sim se houver algum erro ou não se estiver tudo correto.');
+            }
+        }
+
+        // Confirmação final
+        let confirmado = false;
+
+        while (!confirmado) {
+            await falarMensagem(
+                'Todos os dados estão corretos. Posso confirmar o cadastro deste imóvel para consulta do IPTU? Responda sim ou não.'
+            );
+
+            const resposta = normalizar(await ouvirResposta());
+
+            if (/\b(sim|pode|confirmo|confirmar)\b/.test(resposta)) {
+                confirmado = true;
+                await falarMensagem('Certo! Vou cadastrar os dados do imóvel.');
+                $('#form-imovel').requestSubmit();
+
+            } else if (/\b(nao|não|negativo)\b/.test(resposta)) {
+                await falarMensagem('Tudo bem. Não vou enviar o cadastro. Você pode corrigir os dados na tela.');
+                return;
+
+            } else {
+                await falarMensagem('Não entendi. Responda sim ou não.');
+            }
+        }
+
+    } catch (erro) {
+        alertMsg('Não foi possível preencher os dados por voz: ' + erro.message);
+    }
+}
+
+
+async function cancelarAgendamentoPorVoz() {
+    try {
+        const agendamentos = await api('agendamentos');
+
+        const disponiveis = agendamentos.filter(a => {
+            const statusAgendamento = String(a.status_agendamento || '')
+            .trim()
+            .toLowerCase();
+
+            const statusSolicitacao = String(a.status_solicitacao || '')
+            .trim()
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '');
+
+            return (
+                statusAgendamento === 'agendado' &&
+                statusSolicitacao === 'pendente'
+            );
+        });
+
+        if (!disponiveis.length) {
+            await falarMensagem('Você não possui agendamentos disponíveis para cancelar.');
+            return;
+        }
+
+        await falarMensagem(
+            `Encontrei ${disponiveis.length} agendamentos.`
+        );
+
+        let escolhido = null;
+
+        if (disponiveis.length === 1) {
+            escolhido = disponiveis[0];
+
+        } else {
+            await falarMensagem('Vou informar seus agendamentos. Diga o número da opção que deseja cancelar.');
+
+            for (let i = 0; i < disponiveis.length; i++) {
+                const a = disponiveis[i];
+                const data = String(a.data_agendamento).slice(0, 10)
+                    .split('-').reverse().join('/');
+                const horario = String(a.horario).slice(0, 5);
+
+                await falarMensagem(
+                    `Opção ${i + 1}. Consulta em ${data}, às ${horario}.`
+                );
+            }
+
+            const resposta = await ouvirResposta();
+            const numero = Number(
+                resposta.replace(/\D/g, '')
+            );
+
+            if (!Number.isInteger(numero) || numero < 1 || numero > disponiveis.length) {
+                await falarMensagem('Não consegui identificar a opção. Tente novamente pelo histórico.');
+                return;
+            }
+
+            escolhido = disponiveis[numero - 1];
+        }
+
+        const data = String(escolhido.data_agendamento).slice(0, 10)
+            .split('-').reverse().join('/');
+        const horario = String(escolhido.horario).slice(0, 5);
+
+        await falarMensagem(
+            `Você deseja cancelar o agendamento do dia ${data}, às ${horario}? Responda sim ou não.`
+        );
+
+        const confirmacao = (await ouvirResposta())
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .trim();
+
+        if (!/\b(sim|confirmo|pode cancelar)\b/.test(confirmacao)) {
+            await falarMensagem('Tudo bem. O agendamento não foi cancelado.');
+            return;
+        }
+
+        const resultado = await api(
+            `agendamentos/${escolhido.id_agendamento}/cancelar`,
+            { method: 'PATCH' }
+        );
+
+        await falarMensagem(resultado.mensagem);
+        await loadHistory();
+
+    } catch (erro) {
+        await falarMensagem('Não foi possível cancelar o agendamento: ' + erro.message);
+    }
+}
+
+async function cancelarProblemaPublicoPorVoz() {
+    try {
+        const solicitacoes = await api('solicitacoes');
+
+        const disponiveis = solicitacoes.filter(request => {
+            const nomeServico = services.find(
+                s => Number(s.id_servico) === Number(request.id_servico)
+            )?.nome || '';
+
+            const nomeNormalizado = nomeServico.trim().toLowerCase()
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '');
+
+            const status = String(request.status || '')
+                .trim()
+                .toLowerCase()
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '');
+
+            return (
+                nomeNormalizado === 'problemas publicos' &&
+                ['pendente', 'em andamento'].includes(status)
+            );
+        });
+
+        if (!disponiveis.length) {
+            await falarMensagem('Você não possui problemas públicos disponíveis para cancelar.');
+            return;
+        }
+
+        let escolhido = null;
+
+        await falarMensagem(
+            `Encontrei ${disponiveis.length} solicitações de problemas públicos.`
+        );
+
+        if (disponiveis.length === 1) {
+            escolhido = disponiveis[0];
+        } else {
+            await falarMensagem('Vou informar as opções. Diga o número da solicitação que deseja cancelar.');
+
+            for (let i = 0; i < disponiveis.length; i++) {
+                await falarMensagem(`Opção ${i + 1}. ${disponiveis[i].descricao || 'Sem descrição'}.`);
+            }
+
+            for (let tentativa = 1; tentativa <= 3; tentativa++) {
+                const resposta = (await ouvirResposta())
+                    .toLowerCase()
+                    .normalize('NFD')
+                    .replace(/[\u0300-\u036f]/g, '')
+                    .trim();
+
+                const numerosPorExtenso = {
+                    'um': 1,
+                    'uma': 1,
+                    'primeiro': 1,
+                    'primeira': 1,
+                    'dois': 2,
+                    'duas': 2,
+                    'segundo': 2,
+                    'segunda': 2,
+                    'tres': 3,
+                    'terceiro': 3,
+                    'terceira': 3,
+                    'quatro': 4,
+                    'quarto': 4,
+                    'quarta': 4,
+                    'cinco': 5,
+                    'quinto': 5,
+                    'quinta': 5
+                };
+
+                const numero = Number(resposta.match(/\d+/)?.[0]) ||
+                    numerosPorExtenso[resposta];
+
+                if (Number.isInteger(numero) && numero >= 1 && numero <= disponiveis.length) {
+                    escolhido = disponiveis[numero - 1];
+                    break;
+                }
+
+                if (tentativa < 3) {
+                    await falarMensagem('Não entendi. Vou perguntar novamente. Diga o número da solicitação que deseja cancelar.');
+                }
+            }
+
+            if (!escolhido) {
+                await falarMensagem('Não consegui identificar sua escolha. Vamos tentar novamente mais tarde.');
+                return;
+            }
+        }
+
+        await falarMensagem(
+            `Você deseja cancelar a solicitação: ${escolhido.descricao || 'Sem descrição'}? Responda sim ou não.`
+        );
+
+        const confirmacao = (await ouvirResposta())
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .trim();
+
+        if (!/\b(sim|confirmo|pode cancelar)\b/.test(confirmacao)) {
+            await falarMensagem('Tudo bem. A solicitação não foi cancelada.');
+            return;
+        }
+
+        const resultado = await api(
+            `solicitacoes/${escolhido.id_solicitacao}/cancelar`,
+            { method: 'PATCH' }
+        );
+
+        await falarMensagem(resultado.mensagem);
+        await loadHistory();
+
+    } catch (erro) {
+        await falarMensagem('Não foi possível cancelar a solicitação: ' + erro.message);
+    }
+}
+
+
+
 function falarMensagem(mensagem) {
     return new Promise(resolve => {
         const fala = new SpeechSynthesisUtterance(mensagem);
@@ -802,166 +1252,166 @@ function ouvirResposta() {
     });
 }
 
-async function iniciarCadastroPorVoz() {
-    try {
-        const normalizar = texto => texto.toLowerCase()
-            .normalize('NFD')
-            .replace(/[\u0300-\u036f]/g, '')
-            .trim();
+    async function iniciarCadastroPorVoz() {
+        try {
+            const normalizar = texto => texto.toLowerCase()
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .trim();
 
-        const limparEmail = texto => normalizar(texto)
-            .replace(/\s+arroba\s+/g, '@')
-            .replace(/\s+at\s+/g, '@')
-            .replace(/\s+ponto\s+/g, '.')
-            .replace(/\s+(underline|sublinhado)\s+/g, '_')
-            .replace(/\s+(hifen|traco)\s+/g, '-')
-            .replace(/\s/g, '');
+            const limparEmail = texto => normalizar(texto)
+                .replace(/\s+arroba\s+/g, '@')
+                .replace(/\s+at\s+/g, '@')
+                .replace(/\s+ponto\s+/g, '.')
+                .replace(/\s+(underline|sublinhado)\s+/g, '_')
+                .replace(/\s+(hifen|traco)\s+/g, '-')
+                .replace(/\s/g, '');
 
-        $('#signup-name').value = nome.trim();
+            $('#signup-name').value = nome.trim();
 
-        // CPF
-        await falarMensagem('Agora diga os onze números do seu CPF.');
+            // CPF
+            await falarMensagem('Agora diga os onze números do seu CPF.');
 
-        let cpf = '';
+            let cpf = '';
 
-        while (cpf.length !== 11) {
-            const resposta = await ouvirResposta();
-            cpf = resposta.replace(/\D/g, '');
+            while (cpf.length !== 11) {
+                const resposta = await ouvirResposta();
+                cpf = resposta.replace(/\D/g, '');
 
-            if (cpf.length !== 11) {
-                await falarMensagem('Não consegui identificar os onze números. Vamos tentar novamente. Diga seu CPF devagar.');
-            }
-        }
-
-        $('#signup-cpf').value = cpf;
-
-        // E-mail
-        await falarMensagem('Qual é seu endereço de e-mail?');
-
-        let email = '';
-
-        while (!email.includes('@') || !email.split('@')[1]?.includes('.')) {
-            const resposta = await ouvirResposta();
-            email = limparEmail(resposta);
-
-            if (!email.includes('@') || !email.split('@')[1]?.includes('.')) {
-                await falarMensagem('Não consegui identificar seu e-mail corretamente. Vamos tentar novamente.');
-            }
-        }
-
-        $('#signup-email').value = email;
-
-        // Telefone
-        await falarMensagem('Qual é seu telefone? Se não tiver, diga não tenho.');
-        let telefoneFalado = await ouvirResposta();
-        let telefone = normalizar(telefoneFalado).includes('nao tenho')
-            ? ''
-            : telefoneFalado.replace(/\D/g, '');
-
-        $('#signup-phone').value = telefone;
-
-        // Conferência dos dados
-        let confirmado = false;
-
-        while (!confirmado) {
-            const emailParaFalar = email
-                .replace('@', ' arroba ')
-                .replace(/\./g, ' ponto ');
-
-            await falarMensagem(
-                `Vamos conferir seus dados. Seu nome é ${$('#signup-name').value}. ` +
-                `Seu CPF termina em ${$('#signup-cpf').value.slice(-4)}. ` +
-                `Seu e-mail é ${emailParaFalar}. ` +
-                `Seu telefone termina em ${telefone.slice(-4) || 'não informado'}. ` +
-                'As informações estão corretas? Diga sim ou não.'
-            );
-
-            const resposta = normalizar(await ouvirResposta());
-
-            if (/\b(sim|correto|corretos|estao certos|esta certo)\b/.test(resposta)) {
-                confirmado = true;
-                break;
+                if (cpf.length !== 11) {
+                    await falarMensagem('Não consegui identificar os onze números. Vamos tentar novamente. Diga seu CPF devagar.');
+                }
             }
 
-            if (/\b(nao|errado|incorreto)\b/.test(resposta)) {
-                await falarMensagem('Sem problemas. Qual informação está incorreta? Diga nome, CPF, e-mail ou telefone.');
+            $('#signup-cpf').value = cpf;
 
-                let campo = '';
+            // E-mail
+            await falarMensagem('Qual é seu endereço de e-mail?');
 
-                while (!campo) {
-                    const erro = normalizar(await ouvirResposta());
+            let email = '';
 
-                    if (/\b(nome)\b/.test(erro)) campo = 'nome';
-                    else if (/\b(cpf|documento)\b/.test(erro)) campo = 'cpf';
-                    else if (/\b(email|correio)\b/.test(erro)) campo = 'email';
-                    else if (/\b(telefone|celular)\b/.test(erro)) campo = 'telefone';
-                    else await falarMensagem('Não entendi qual campo deseja corrigir. Diga nome, CPF, e-mail ou telefone.');
+            while (!email.includes('@') || !email.split('@')[1]?.includes('.')) {
+                const resposta = await ouvirResposta();
+                email = limparEmail(resposta);
+
+                if (!email.includes('@') || !email.split('@')[1]?.includes('.')) {
+                    await falarMensagem('Não consegui identificar seu e-mail corretamente. Vamos tentar novamente.');
+                }
+            }
+
+            $('#signup-email').value = email;
+
+            // Telefone
+            await falarMensagem('Qual é seu telefone? Se não tiver, diga não tenho.');
+            let telefoneFalado = await ouvirResposta();
+            let telefone = normalizar(telefoneFalado).includes('nao tenho')
+                ? ''
+                : telefoneFalado.replace(/\D/g, '');
+
+            $('#signup-phone').value = telefone;
+
+            // Conferência dos dados
+            let confirmado = false;
+
+            while (!confirmado) {
+                const emailParaFalar = email
+                    .replace('@', ' arroba ')
+                    .replace(/\./g, ' ponto ');
+
+                await falarMensagem(
+                    `Vamos conferir seus dados. Seu nome é ${$('#signup-name').value}. ` +
+                    `Seu CPF termina em ${$('#signup-cpf').value.slice(-4)}. ` +
+                    `Seu e-mail é ${emailParaFalar}. ` +
+                    `Seu telefone termina em ${telefone.slice(-4) || 'não informado'}. ` +
+                    'As informações estão corretas? Diga sim ou não.'
+                );
+
+                const resposta = normalizar(await ouvirResposta());
+
+                if (/\b(sim|correto|corretos|estao certos|esta certo)\b/.test(resposta)) {
+                    confirmado = true;
+                    break;
                 }
 
-                if (campo === 'nome') {
-                    await falarMensagem('Diga novamente seu nome completo.');
-                    nome = await ouvirResposta();
-                    $('#signup-name').value = nome.trim();
-                }
+                if (/\b(nao|errado|incorreto)\b/.test(resposta)) {
+                    await falarMensagem('Sem problemas. Qual informação está incorreta? Diga nome, CPF, e-mail ou telefone.');
 
-                if (campo === 'cpf') {
-                    await falarMensagem('Diga novamente os onze números do seu CPF.');
-                    let novoCpf = '';
+                    let campo = '';
 
-                    while (novoCpf.length !== 11) {
-                        novoCpf = (await ouvirResposta()).replace(/\D/g, '');
+                    while (!campo) {
+                        const erro = normalizar(await ouvirResposta());
 
-                        if (novoCpf.length !== 11) {
-                            await falarMensagem('Não consegui identificar os onze números. Tente novamente.');
-                        }
+                        if (/\b(nome)\b/.test(erro)) campo = 'nome';
+                        else if (/\b(cpf|documento)\b/.test(erro)) campo = 'cpf';
+                        else if (/\b(email|correio)\b/.test(erro)) campo = 'email';
+                        else if (/\b(telefone|celular)\b/.test(erro)) campo = 'telefone';
+                        else await falarMensagem('Não entendi qual campo deseja corrigir. Diga nome, CPF, e-mail ou telefone.');
                     }
 
-                    $('#signup-cpf').value = novoCpf;
-                }
-
-                if (campo === 'email') {
-                    await falarMensagem('Diga novamente seu endereço de e-mail.');
-                    let novoEmail = '';
-
-                    while (!novoEmail.includes('@') || !novoEmail.split('@')[1]?.includes('.')) {
-                        novoEmail = limparEmail(await ouvirResposta());
-
-                        if (!novoEmail.includes('@') || !novoEmail.split('@')[1]?.includes('.')) {
-                            await falarMensagem('Não consegui identificar seu e-mail. Vamos tentar novamente.');
-                        }
+                    if (campo === 'nome') {
+                        await falarMensagem('Diga novamente seu nome completo.');
+                        nome = await ouvirResposta();
+                        $('#signup-name').value = nome.trim();
                     }
 
-                    email = novoEmail;
-                    $('#signup-email').value = email;
+                    if (campo === 'cpf') {
+                        await falarMensagem('Diga novamente os onze números do seu CPF.');
+                        let novoCpf = '';
+
+                        while (novoCpf.length !== 11) {
+                            novoCpf = (await ouvirResposta()).replace(/\D/g, '');
+
+                            if (novoCpf.length !== 11) {
+                                await falarMensagem('Não consegui identificar os onze números. Tente novamente.');
+                            }
+                        }
+
+                        $('#signup-cpf').value = novoCpf;
+                    }
+
+                    if (campo === 'email') {
+                        await falarMensagem('Diga novamente seu endereço de e-mail.');
+                        let novoEmail = '';
+
+                        while (!novoEmail.includes('@') || !novoEmail.split('@')[1]?.includes('.')) {
+                            novoEmail = limparEmail(await ouvirResposta());
+
+                            if (!novoEmail.includes('@') || !novoEmail.split('@')[1]?.includes('.')) {
+                                await falarMensagem('Não consegui identificar seu e-mail. Vamos tentar novamente.');
+                            }
+                        }
+
+                        email = novoEmail;
+                        $('#signup-email').value = email;
+                    }
+
+                    if (campo === 'telefone') {
+                        await falarMensagem('Diga novamente seu telefone. Se não tiver, diga não tenho.');
+                        telefoneFalado = await ouvirResposta();
+
+                        telefone = normalizar(telefoneFalado).includes('nao tenho')
+                            ? ''
+                            : telefoneFalado.replace(/\D/g, '');
+
+                        $('#signup-phone').value = telefone;
+                    }
+
+                } else {
+                    await falarMensagem('Por favor, responda sim se estiver correto ou não se precisar corrigir alguma informação.');
                 }
-
-                if (campo === 'telefone') {
-                    await falarMensagem('Diga novamente seu telefone. Se não tiver, diga não tenho.');
-                    telefoneFalado = await ouvirResposta();
-
-                    telefone = normalizar(telefoneFalado).includes('nao tenho')
-                        ? ''
-                        : telefoneFalado.replace(/\D/g, '');
-
-                    $('#signup-phone').value = telefone;
-                }
-
-            } else {
-                await falarMensagem('Por favor, responda sim se estiver correto ou não se precisar corrigir alguma informação.');
             }
+
+            // Senha digitada manualmente
+            await falarMensagem('Pronto! Seus dados foram conferidos. Agora digite sua senha no campo indicado. Por segurança, não fale sua senha em voz alta.');
+
+            $('#signup-password').focus();
+
+            alertMsg('Dados conferidos! Digite sua senha e clique em Cadastrar.');
+
+        } catch (erro) {
+            alertMsg(erro.message);
         }
-
-        // Senha digitada manualmente
-        await falarMensagem('Pronto! Seus dados foram conferidos. Agora digite sua senha no campo indicado. Por segurança, não fale sua senha em voz alta.');
-
-        $('#signup-password').focus();
-
-        alertMsg('Dados conferidos! Digite sua senha e clique em Cadastrar.');
-
-    } catch (erro) {
-        alertMsg(erro.message);
     }
-}
 
 $('#speak').onclick = () => {
     const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -996,11 +1446,58 @@ $('#speak').onclick = () => {
             .normalize('NFD')
             .replace(/[\u0300-\u036f]/g, '');
 
+            // Cancelar problema público por voz
+            if (/\b(cancelar|cancela|desmarcar|desmarque)\b/.test(fala) &&
+                /\b(problema publico|problemas publicos|iluminacao publica)\b/.test(fala)) {
+
+                if (!currentUser) {
+                    page('conta');
+                    await falarMensagem('Entre na sua conta para cancelar uma solicitação.');
+                    return;
+                }
+
+                await falarMensagem('Vou consultar seus problemas públicos.');
+                page('historico');
+                await cancelarProblemaPublicoPorVoz();
+                return;
+            }
+
         $('#speech-result').textContent = 'Você disse: ' + term;
 
         // Ir para o início
         if (/\b(inicio|pagina inicial|tela inicial|home|voltar ao inicio)\b/.test(fala)) {
             page('inicio');
+            return;
+        }
+
+        // cancelar agendamento
+        if (/\b(cancelar|cancela|desmarcar|desmarque)\b/.test(fala) &&
+            /\b(solicitcao|agendamento|agendamentos|consulta|consultas)\b/.test(fala)) {
+
+                if (!currentUser) {
+                    page('conta');
+                    await falarMensagem('Entre na sua conta para cancelar um agendamento');
+                    return;
+                }
+
+                await falarMensagem('Vou consultar seus agendamentos');
+                page('historico');
+                await cancelarAgendamentoPorVoz();
+                return;
+            }
+
+        //acessar IPTU e imoveis
+        if (/\b(quero acessar meu iptu|quero acessar meus imoveis|iptu|imovel|imoveis|meu imovel|meu iptu|IPTU|quero consultar meu iptu|quero solicitar meu iptu)\b/.test(fala)) {
+
+            if (!currentUser) {
+                page('conta');
+                await falarMensagem('Para cadastrar seu imóvel e cunsultar seu IPTU, primeiro precisa entrar na sua conta.');
+                return;
+            }
+
+            page('iptu');
+            await falarMensagem('Você está na tela de IPTU e imóveis,');
+            await preencherImovelPorVoz();
             return;
         }
 
@@ -1052,6 +1549,36 @@ $('#speak').onclick = () => {
                 }
             }
 
+            return;
+        }
+
+
+        // Problemas públicos por voz
+        if (/\b(problemas publicos|problema publico|reclamacao|buraco|iluminacao|poste apagado|bueiro|calcada)\b/.test(fala)) {
+            await loadServices();
+            page('solicitar');
+
+            const servico = services.find(s =>
+                s.nome.toLowerCase()
+                    .normalize('NFD')
+                    .replace(/[\u0300-\u036f]/g, '') === 'problemas publicos'
+            );
+
+            if (!servico) {
+                await falarMensagem('O serviço de problemas públicos não está disponível.');
+                return;
+            }
+
+            if (!currentUser) {
+                await falarMensagem('Entre na sua conta para registrar um problema público.');
+                page('conta');
+                return;
+            }
+
+            $('#service-select').value = servico.id_servico;
+            $('#service-select').dispatchEvent(new Event('change'));
+
+            await preencherProblemaPublicoPorVoz();
             return;
         }
 
