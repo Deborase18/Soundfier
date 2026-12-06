@@ -307,67 +307,89 @@
       </div>
      </div>
     </section>
-    <section class="page hidden" id="page-conta">
-     <div class="panel form-panel">
-      <h2>
-       Minha conta
-      </h2>
-      <div class="hidden" id="account-info">
-       <p id="account-name">
-       </p>
-       <button class="small-btn" id="logout" type="button">
-        Sair da conta
-       </button>
-      </div>
-      <div id="account-forms">
-       <form id="login-form">
-        <h3>
-         Entrar
-        </h3>
-        <label for="login-cpf">
-         CPF
-        </label>
-        <input id="login-cpf" inputmode="numeric" maxlength="14" placeholder="Somente n&uacute;meros" required=""/>
-        <label for="login-password">
-         Senha
-        </label>
-        <input id="login-password" required="" type="password"/>
-        <button class="primary" type="submit">
-         Entrar
-        </button>
-       </form>
-       <hr/>
-       <form id="signup-form">
-        <h3>
-         Criar cadastro
-        </h3>
-        <label for="signup-name">
-         Nome completo
-        </label>
-        <input id="signup-name" maxlength="150" required=""/>
-        <label for="signup-cpf">
-         CPF
-        </label>
-        <input id="signup-cpf" inputmode="numeric" maxlength="14" required=""/>
-        <label for="signup-email">
-         E-mail
-        </label>
-        <input id="signup-email" required="" type="email"/>
-        <label for="signup-phone">
-         Telefone (opcional)
-        </label>
-        <input id="signup-phone" type="tel"/>
-        <label for="signup-password">
-         Senha (m&iacute;nimo 8 caracteres)
-        </label>
-        <input id="signup-password" minlength="8" required="" type="password"/>
-        <button class="primary" type="submit">
-         Cadastrar
-        </button>
-       </form>
-      </div>
-     </div>
-    </section>
+    
+<section class="page hidden" id="page-conta">
+    <div class="panel form-panel">
+        <h2>Minha conta</h2>
+
+        <div class="hidden" id="account-info">
+            <p id="account-name"></p>
+            <button class="small-btn" id="logout" type="button">
+                Sair da conta
+            </button>
+        </div>
+
+        <div id="account-forms">
+            <div id="login-area">
+                <h3>Entrar na minha conta</h3>
+                <p>Informe seus dados para acessar os serviços.</p>
+
+                <form id="login-form">
+                    <label for="login-cpf">CPF</label>
+                    <input
+                        id="login-cpf"
+                        inputmode="numeric"
+                        maxlength="14"
+                        placeholder="Seu CPF"
+                        autocomplete="username"
+                        required
+                    >
+
+                    <label for="login-password">Senha</label>
+                    <input
+                        id="login-password"
+                        type="password"
+                        autocomplete="current-password"
+                        required
+                    >
+
+                    <button class="primary" type="submit">
+                        Entrar
+                    </button>
+                </form>
+
+                <p>Ainda não tem uma conta?</p>
+                <button class="small-btn" id="show-signup" type="button">
+                    Quero criar uma conta
+                </button>
+            </div>
+
+            <div id="signup-area" class="hidden">
+                <h3>Criar minha conta</h3>
+
+                <form id="signup-form">
+                    <label for="signup-name">Nome completo</label>
+                    <input id="signup-name" maxlength="150" required>
+
+                    <label for="signup-cpf">CPF</label>
+                    <input id="signup-cpf" inputmode="numeric"
+                        maxlength="14" required>
+
+                    <label for="signup-email">E-mail</label>
+                    <input id="signup-email" type="email" required>
+
+                    <label for="signup-phone">Telefone (opcional)</label>
+                    <input id="signup-phone" type="tel">
+
+                    <label for="signup-password">
+                        Senha (mínimo 8 caracteres)
+                    </label>
+                    <input id="signup-password" type="password"
+                        minlength="8" autocomplete="new-password" required>
+
+                    <button class="primary" type="submit">
+                        Cadastrar
+                    </button>
+                </form>
+
+                <button class="small-btn" id="show-login" type="button">
+                    Já tenho uma conta
+                </button>
+            </div>
+        </div>
+    </div>
+</section>
+
     <footer>
      Soundfier &copy; 2026 &mdash; Tecnologia e acessibilidade para todos.
     </footer>

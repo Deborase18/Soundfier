@@ -3,7 +3,20 @@ const $$ = selector => [...document.querySelectorAll(selector)];
 let services = [];
 let token = sessionStorage.getItem('soundfier_token');
 let currentUser = null;
+
+function logout() {
+    token = null;
+    currentUser = null;
+
+    sessionStorage.removeItem('soundfier_token');
+
+    refreshAccount();
+    page('inicio');
+}
+
 let solicitacaoPorVoz = false;
+let vozInterrompida = false;
+let reconhecimentoInterrupcao = false;
 
 const titles = {
     inicio: ['Sua cidade, mais perto de você.', 'Encontre serviços, registre solicitações e acompanhe seus protocolos em um só lugar.'],
@@ -58,6 +71,15 @@ function refreshAccount() {
     $('#history-account-status').textContent = currentUser ? 'Pedidos de ' + currentUser.nome : 'Entre na sua conta para consultar seus pedidos.';
     $('#submit-request').disabled = !currentUser;
 }
+$('#show-signup').onclick = () => {
+    $('#login-area').classList.add('hidden');
+    $('#signup-area').classList.remove('hidden');
+};
+
+$('#show-login').onclick = () => {
+    $('#signup-area').classList.add('hidden');
+    $('#login-area').classList.remove('hidden');
+};
 
 async function restoreSession() {
     if (token) {
@@ -76,6 +98,8 @@ $('#signup-form').onsubmit = async event => {
         })});
         $('#login-cpf').value = cpf;
         $('#signup-form').reset();
+        $('#signup-area').classList.add('hidden');
+        $('#login-area').classList.remove('hidden');
         alertMsg('Cadastro realizado! Agora entre com seu CPF e sua senha.');
         $('#login-password').focus();
     } catch(err) { alertMsg('Não foi possível cadastrar: ' + err.message); }
@@ -91,7 +115,7 @@ $('#login-form').onsubmit = async event => {
         currentUser = data.cidadao;
         $('#login-form').reset();
         refreshAccount();
-        page('historico');
+        page('inicio');
     } catch(err) { alertMsg('Não foi possível entrar: ' + err.message); }
 };
 $('#logout').onclick = () => {
@@ -215,13 +239,13 @@ async function loadAvailableTimes() {
             );
         });
 
-        return horarios;
-
         if (!horarios.length) {
             horarioSelect.replaceChildren(
                 new Option('Não há horários disponíveis', '')
             );
         }
+
+        return horarios;
 
     } catch (err) {
         horarioSelect.replaceChildren(
@@ -812,6 +836,90 @@ async function preencherAgendamentoPorVoz() {
     }
 }
 
+async function preencherSolicitacaoPorVoz() {
+    try {
+        if (!currentUser) {
+            await falarMensagem('Para registrar uma solicitação, primeiro você precisa entrar na sua conta.');
+            page('conta');
+            return;
+        }
+
+        await loadServices();
+
+        await falarMensagem('Vamos registrar uma nova solicitação. Qual serviço você deseja solicitar?');
+
+        let servicoEscolhido = null;
+
+        while (!servicoEscolhido) {
+            const resposta = (await ouvirResposta())
+                .toLowerCase()
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .trim();
+
+            servicoEscolhido = services.find(servico => {
+                const nome = servico.nome.toLowerCase()
+                    .normalize('NFD')
+                    .replace(/[\u0300-\u036f]/g, '');
+
+                return nome.includes(resposta) || resposta.includes(nome);
+            });
+
+            if (!servicoEscolhido) {
+                await falarMensagem('Não encontrei esse serviço. Diga novamente o nome do serviço desejado.');
+            }
+        }
+
+        $('#service-select').value = servicoEscolhido.id_servico;
+        $('#service-select').dispatchEvent(new Event('change'));
+
+        const nome = servicoEscolhido.nome.toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '');
+
+        if (nome.includes('consulta') || nome.includes('agendamento')) {
+            await preencherAgendamentoPorVoz();
+            return;
+        }
+
+        if (nome === 'problemas publicos') {
+            await preencherProblemaPublicoPorVoz();
+            return;
+        }
+
+        await falarMensagem('Descreva o que você precisa solicitar.');
+
+        let descricao = '';
+
+        while (!descricao.trim()) {
+            descricao = (await ouvirResposta()).trim();
+
+            if (!descricao) {
+                await falarMensagem('Não consegui entender. Pode repetir, por favor?');
+            }
+        }
+
+        $('#description').value = descricao;
+
+        await falarMensagem(`Você escolheu ${servicoEscolhido.nome}. Sua solicitação é: ${descricao}. Deseja confirmar o registro? Diga sim ou não.`);
+
+        const resposta = (await ouvirResposta())
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .trim();
+
+        if (resposta.includes('sim')) {
+            await falarMensagem('Certo! Registrando sua solicitação.');
+            $('#request-form').requestSubmit();
+        } else {
+            await falarMensagem('Tudo bem. Você pode corrigir as informações diretamente na tela.');
+        }
+
+    } catch (erro) {
+        alertMsg('Não foi possível registrar por voz: ' + erro.message);
+    }
+}
 
 async function preencherProblemaPublicoPorVoz() {
     try {
@@ -1214,14 +1322,62 @@ async function cancelarProblemaPublicoPorVoz() {
 
 function falarMensagem(mensagem) {
     return new Promise(resolve => {
+
+        if (vozInterrompida) {
+            resolve();
+            return;
+        }
+
         const fala = new SpeechSynthesisUtterance(mensagem);
         fala.lang = 'pt-BR';
 
-        fala.onend = resolve;
-        fala.onerror = resolve;
+        const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
 
-        window.speechSynthesis.cancel();
-        window.speechSynthesis.speak(fala);
+        if (Speech) {
+            reconhecimentoInterrupcao = new Speech();
+            reconhecimentoInterrupcao.lang = 'pt-BR';
+            reconhecimentoInterrupcao.continuous = true;
+            reconhecimentoInterrupcao.interimResults = true;
+
+            reconhecimentoInterrupcao.onresult = event => {
+                for (let i = event.resultIndex; i < event.results.length; i++) {
+                    const texto = event.results[i][0].transcript
+                        .toLowerCase()
+                        .normalize('NFD')
+                        .replace(/[\u0300-\u036f]/g, '')
+                        .trim();
+
+                    if (/\b(pare|parar|cancelar|pode parar|para|silencio|nao quero mais)\b/.test(texto)) {
+                        vozInterrompida = true;
+                        window.speechSynthesis.cancel();
+
+                        reconhecimentoInterrupcao.stop();
+                        return;
+                }
+            }
+        };
+
+        reconhecimentoInterrupcao.onerror = () => {};
+
+        try {
+            reconhecimentoInterrupcao.start();
+        } catch (erro) {}
+    }
+
+    const encerrar = () => {
+        if (reconhecimentoInterrupcao) {
+            reconhecimentoInterrupcao.stop();
+            reconhecimentoInterrupcao = null;
+        }
+
+        resolve();
+    };
+
+    fala.onend = encerrar;
+    fala.onerror = encerrar;
+
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(fala);
     });
 }
 
@@ -1266,8 +1422,6 @@ function ouvirResposta() {
                 .replace(/\s+(underline|sublinhado)\s+/g, '_')
                 .replace(/\s+(hifen|traco)\s+/g, '-')
                 .replace(/\s/g, '');
-
-            $('#signup-name').value = nome.trim();
 
             // CPF
             await falarMensagem('Agora diga os onze números do seu CPF.');
@@ -1413,8 +1567,11 @@ function ouvirResposta() {
         }
     }
 
-$('#speak').onclick = () => {
-    const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+    $('#speak').onclick = () => {
+        vozInterrompida = false;
+
+        const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+    
 
     if (!Speech) {
         $('#speech-result').textContent = 'Seu navegador não suporta reconhecimento de voz.';
@@ -1426,20 +1583,22 @@ $('#speak').onclick = () => {
 
     recognition.onresult = async event => {
         const term = event.results[0][0].transcript;
-        try {
-            await api('interacoes', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    tipo_entrada: 'Voz',
-                    comando_recebido: term,
-                    resposta_sistema: 'Comando recebido pelo Soundfier.',
-                    resultado: 'Comando processado.',
-                    compreendida: true
-                })
-            });
-        } catch (err) {
-            window.alert('Erro ao registrar interação: ' + err.message);
+        if (currentUser) {
+            try {
+                await api('interacoes', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        tipo_entrada: 'Voz',
+                        comando_recebido: term,
+                        resposta_sistema: 'Comando recebido pelo Soundfier.',
+                        resultado: 'Comando processado.',
+                        compreendida: true
+                    })
+                });
+            } catch (err) {
+                window.alert('Erro ao registrar interação: ' + err.message);
+            }
         }
 
         const fala = term.toLowerCase()
@@ -1507,11 +1666,13 @@ $('#speak').onclick = () => {
             return;
         }
         // Minha conta: cadastro e login
-        if (/\b(quero criar uma conta|minha conta|criar meu cadastro|me cadastrar|fazer cadastro|novo cadastro)\b/.test(fala)) {
+        // Criar conta
+        if (/\b(quero criar uma conta|criar meu cadastro|me cadastrar|fazer cadastro|novo cadastro)\b/.test(fala)) {
             page('conta');
 
             if (!currentUser) {
-                $('#signup-form').scrollIntoView({ behavior: 'smooth' });
+                $('#signup-area').classList.remove('hidden');
+                $('#login-area').classList.add('hidden');
                 await falarMensagem('Vamos criar sua conta.');
                 await iniciarCadastroPorVoz();
             }
@@ -1519,9 +1680,60 @@ $('#speak').onclick = () => {
             return;
         }
 
+        // Sair da conta por comando de voz
+        if (/\b(sair da minha conta|quero sair da conta|quero deslogar|quero sair da minha conta|encerrar minha conta)\b/.test(fala)) {
+            if (currentUser) {
+                await falarMensagem('Você deseja realmente sair da sua conta? Diga sim para confirmar ou não para cancelar.');
+
+                const resposta = await ouvirResposta();
+
+                if (/\b(sim|quero|confirmo)\b/.test(resposta)) {
+                    logout();
+                    await falarMensagem('Você saiu da sua conta. Voltando para o início.');
+                } else {
+                    await falarMensagem('Tudo bem. Você continua conectado à sua conta.');
+                }
+            } else {
+                await falarMensagem('Você não está conectado a nenhuma conta.');
+            }
+
+            return;
+        }
+
+        // Entrar em uma conta já cadastrada
+        if (/\b(ja tenho cadastro|ja tenho uma conta|quero entrar na minha conta|entrar na minha conta|acessar minha conta|fazer login|login|minha conta)\b/.test(fala)) {
+            page('conta');
+            await falarMensagem('Você deseja entrar na sua conta? Diga sim para confirmar ou não para cancelar.');
+
+            const resposta = await ouvirResposta();
+
+            if (/\b(sim|quero|confirmo|pode)\b/.test(resposta)) {
+                page('conta');
+                $('#signup-area').classList.add('hidden');
+                $('#login-area').classList.remove('hidden');
+
+                const cpf = $('#login-cpf').value.replace(/\D/g, '');
+                const senha = $('#login-password').value;
+
+                if (!cpf || !senha) {
+                    await falarMensagem('Para entrar na sua conta, preciso que o CPF e a senha estejam preenchidos.');
+                    return;
+                }
+
+                $('#login-form').requestSubmit();
+                await falarMensagem('Estou entranto na sua conta. Aguarde um momento.');
+            } else {
+                await falarMensagem('Tudo bem. Você pode entrar na sua conta manualmente.');
+            }
+
+            return;
+        }
+
         // Nova solicitação
-        if (/\b(nova solicitacao|fazer solicitacao|registrar solicitacao|novo pedido)\b/.test(fala)) {
+        if (/\b(quero fazer uma nova solicitacao|nova solicitacao|fazer solicitacao|registrar solicitacao|novo pedido)\b/.test(fala)) {
             page('solicitar');
+            await falarMensagem('Você está na página de nova solicitação.');
+            await preencherSolicitacaoPorVoz();
             return;
         }
 
@@ -1600,11 +1812,12 @@ $('#speak').onclick = () => {
 
     recognition.start();
     $('#speech-result').textContent = 'Ouvindo...';
-};
-$('#speak-float').onclick = () => $('#speak').click();
+    };
+    
+    $('#speak-float').onclick = () => $('#speak').click();
 
-$('#form-imovel').addEventListener('submit', async (event) => {
-    event.preventDefault();
+    $('#form-imovel').addEventListener('submit', async (event) => {
+        event.preventDefault();
 
     const dados = {
         logradouro: $('#imovel-logradouro').value,
