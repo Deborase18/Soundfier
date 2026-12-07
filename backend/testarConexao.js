@@ -13,6 +13,6 @@ async function testarConexao() {
     } finally {
         await pool.end();
     }
-}
+};
 
 testarConexao();
